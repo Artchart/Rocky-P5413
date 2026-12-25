@@ -372,8 +372,13 @@ function persist(entries) {
   try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(entries)); } catch (e) {}
 }
 
+/* Chassis and container numbers are typed in CAPITALS */
+var CAPS_FIELDS = ['chassisNumber', 'containerNumber'];
+function isCapsField(key) {
+  return CAPS_FIELDS.indexOf(key) !== -1;
+}
 function updateField(key, value) {
-  state.form[key] = value;
+  state.form[key] = isCapsField(key) ? value.toUpperCase() : value;
 }
 
 function resetForm() {
@@ -981,7 +986,7 @@ function renderEntryTab(v) {
       '<span class="material-symbols-outlined" style="font-size:16px;color:' + sc.base + ';flex-shrink:0;background:' + sc.tint + ';width:28px;height:28px;border-radius:8px;display:flex;align-items:center;justify-content:center">' + esc(field.icon) + '</span>' +
       '<div style="flex:1;min-width:0">' +
       '<div style="font-size:10.5px;color:' + (field.red ? sc.base : 'oklch(0.55 0.01 95)') + ';margin-bottom:2px">' + esc(field.label) + '</div>' +
-      '<input type="' + esc(field.type) + '" data-field="' + esc(field.key) + '" value="' + esc(field.value) + '" placeholder="' + esc(field.placeholder || '') + '" style="border:none;outline:none;width:100%;font-size:14.5px;color:' + (field.red ? sc.base : 'oklch(0.22 0.01 95)') + ';font-weight:700;font-family:inherit;background:transparent;padding:0;box-sizing:border-box">' +
+      '<input type="' + esc(field.type) + '" data-field="' + esc(field.key) + '"' + (isCapsField(field.key) ? ' autocapitalize="characters"' : '') + ' value="' + esc(field.value) + '" placeholder="' + esc(field.placeholder || '') + '" style="border:none;outline:none;width:100%;font-size:14.5px;color:' + (field.red ? sc.base : 'oklch(0.22 0.01 95)') + ';font-weight:700;font-family:inherit;background:transparent;padding:0;box-sizing:border-box">' +
       '</div></div>';
   });
 
@@ -1036,7 +1041,15 @@ function renderEntryTab(v) {
   document.getElementById('entryTab').innerHTML = html;
 
   document.getElementById('entryTab').querySelectorAll('input[data-field]').forEach(function (input) {
-    input.addEventListener('input', function () { updateField(input.getAttribute('data-field'), input.value); });
+    input.addEventListener('input', function () {
+      var key = input.getAttribute('data-field');
+      if (isCapsField(key) && input.value !== input.value.toUpperCase()) {
+        var pos = input.selectionStart;
+        input.value = input.value.toUpperCase();
+        try { input.setSelectionRange(pos, pos); } catch (e) {}
+      }
+      updateField(key, input.value);
+    });
   });
   document.getElementById('entryTab').querySelectorAll('[data-action]').forEach(function (el) {
     el.addEventListener('click', function () {
