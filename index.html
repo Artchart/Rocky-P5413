@@ -80,6 +80,8 @@ input { font: inherit; }
   .app-shell { display: none !important; }
   .print-report { display: block !important; }
 }
+/* Entry form: typed text is bold, the example hints stay light */
+input[data-field]::placeholder { font-weight: 400; color: oklch(0.72 0.01 95); }
 </style>
 <script src="vendor/jspdf.umd.min.js"></script>
 <script src="vendor/jspdf.plugin.autotable.min.js"></script>
@@ -187,11 +189,10 @@ var FIELDS = [
   { key: 'customerName', label: 'Customer Name', icon: 'person', type: 'text', placeholder: 'e.g. Meridian Foods', section: 'Order Details' },
   { key: 'bookingNumber', label: 'Booking Number', icon: 'confirmation_number', type: 'text', placeholder: 'e.g. BKG-88213', section: 'Order Details' },
   { key: 'chassisNumber', label: 'Chassis Number', icon: 'directions_bus_filled', type: 'text', placeholder: 'e.g. CH-4471', section: 'Chassis' },
-  { key: 'chassisPickupLocation', label: 'Chassis Pickup Location', icon: 'location_on', type: 'text', placeholder: 'e.g. Yard 4, Long Beach', section: 'Chassis' },
-  { key: 'chassisDropLocation', label: 'Chassis Drop Location', icon: 'flag', type: 'text', placeholder: 'e.g. Terminal B, LAX', section: 'Chassis' },
   { key: 'containerNumber', label: 'Container Number', icon: 'inventory_2', type: 'text', placeholder: 'e.g. MSCU1234567', section: 'Container' },
   { key: 'pickupLocation', label: 'Container Pickup Location', icon: 'pin_drop', type: 'text', placeholder: 'e.g. Pier 300, LB Port', section: 'Container' },
   { key: 'containerDropLocation', label: 'Container Drop Location', icon: 'outlined_flag', type: 'text', placeholder: 'e.g. Warehouse 12, ONT', section: 'Container' },
+  { key: 'detentionTime', label: 'Detention Time', icon: 'timer', type: 'text', placeholder: 'e.g. 2 hrs (1:00 – 3:00 PM)', section: 'Detention Time', red: true },
   { key: 'notes', label: 'Notes', icon: 'edit_note', type: 'text', placeholder: 'Any special instructions…', section: 'Notes' },
 ];
 var ACCENT = 'oklch(0.4 0.08 155)';
@@ -207,6 +208,7 @@ var SECTION_COLORS = {
   'Order Details': { base: 'oklch(0.42 0.09 155)', tint: 'oklch(0.94 0.03 155)' },  // green
   'Chassis':        { base: 'oklch(0.48 0.13 258)', tint: 'oklch(0.94 0.025 258)' }, // indigo
   'Container':      { base: 'oklch(0.6 0.15 55)',   tint: 'oklch(0.94 0.045 55)' },  // amber (complements indigo)
+  'Detention Time': { base: 'oklch(0.55 0.21 25)', tint: 'oklch(0.94 0.05 25)' },  // red
   'Notes':          { base: 'oklch(0.5 0.12 330)',  tint: 'oklch(0.94 0.03 330)' },  // plum
 };
 var DEFAULT_SECTION_COLOR = { base: ACCENT, tint: 'oklch(0.93 0.07 95)' };
@@ -234,30 +236,37 @@ function formatDateLabel(iso) {
   if (isNaN(d.getTime())) return '—';
   return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
 }
-/* Default report range: most recent Friday through the following Thursday */
+/* The work week is Monday through Saturday. A Sunday belongs to the week just before it
+   (so on a Sunday the app still shows the week that ended Saturday). */
+var WEEK_DAYS = 6; // Monday..Saturday
+
+/* Default report range: this week's Monday through Saturday */
 function defaultRange() {
   var today = new Date();
-  var diffToFriday = (today.getDay() - 5 + 7) % 7; // Friday = 5
   var start = new Date(today);
-  start.setDate(today.getDate() - diffToFriday);
+  start.setDate(today.getDate() - daysSinceMonday(today));
   start.setHours(0, 0, 0, 0);
   var end = new Date(start);
-  end.setDate(start.getDate() + 6);
+  end.setDate(start.getDate() + WEEK_DAYS - 1);
   return { start: toISO(start), end: toISO(end) };
 }
 
-/* Friday-start of the Friday–Thursday week containing the given ISO date */
+/* Monday = 0 ... Saturday = 5, Sunday = 6 */
+function daysSinceMonday(d) {
+  return (d.getDay() + 6) % 7;
+}
+
+/* The Monday of the Monday–Saturday week containing the given ISO date */
 function weekStartForISO(iso) {
   var d = new Date(iso + 'T00:00:00');
-  var diffToFriday = (d.getDay() - 5 + 7) % 7;
   var start = new Date(d);
-  start.setDate(d.getDate() - diffToFriday);
+  start.setDate(d.getDate() - daysSinceMonday(d));
   return toISO(start);
 }
 function weekLabelForStart(startISO) {
   var start = new Date(startISO + 'T00:00:00');
   var end = new Date(start);
-  end.setDate(start.getDate() + 6);
+  end.setDate(start.getDate() + WEEK_DAYS - 1);
   var fmt = function (d) { return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }); };
   return fmt(start) + ' – ' + fmt(end) + ', ' + end.getFullYear();
 }
@@ -294,11 +303,18 @@ function buildDateRange(startISO, endISO) {
   };
 }
 
-/* Chunk a flat day-group list into 7-day weeks for the collapsible report UI */
+/* Split a flat day-group list into Monday–Saturday weeks for the collapsible report UI */
 function chunkIntoWeeks(dayGroups) {
   var weeks = [];
-  for (var i = 0; i < dayGroups.length; i += 7) {
-    var chunk = dayGroups.slice(i, i + 7);
+  var chunks = [];
+  dayGroups.forEach(function (d) {
+    var key = weekStartForISO(d.iso);
+    var lastChunk = chunks[chunks.length - 1];
+    if (lastChunk && lastChunk.key === key) lastChunk.days.push(d);
+    else chunks.push({ key: key, days: [d] });
+  });
+  for (var i = 0; i < chunks.length; i++) {
+    var chunk = chunks[i].days;
     var first = chunk[0], last = chunk[chunk.length - 1];
     var year = new Date(last.iso + 'T00:00:00').getFullYear();
     var total = chunk.reduce(function (sum, d) { return sum + d.count; }, 0);
@@ -694,12 +710,13 @@ function downloadPdf() {
       doc.autoTable({
         startY: y,
         margin: { left: margin, right: margin },
-        head: [['Order #', 'Customer', 'Booking #', 'Chassis #', 'Chassis Pickup', 'Chassis Drop', 'Container #', 'Container Pickup', 'Container Drop']],
+        head: [['Order #', 'Customer', 'Booking #', 'Chassis #', 'Container #', 'Container Pickup', 'Container Drop', 'Detention Time']],
         body: grp.entries.map(function (e) {
-          return [e.orderNumber, e.customerName, e.bookingNumber, e.chassisNumber, e.chassisPickupLocation, e.chassisDropLocation, e.containerNumber, e.pickupLocation, e.containerDropLocation];
+          return [e.orderNumber, e.customerName, e.bookingNumber, e.chassisNumber, e.containerNumber, e.pickupLocation, e.containerDropLocation, e.detentionTime];
         }),
         styles: { fontSize: 8, cellPadding: 4, lineColor: [220, 220, 220], lineWidth: 0.5 },
         headStyles: { fillColor: [235, 235, 228], textColor: [30, 30, 30], fontStyle: 'bold' },
+        columnStyles: { 7: { textColor: [200, 35, 35], fontStyle: 'bold' } }, // Detention Time in red
         theme: 'grid',
       });
       y = doc.lastAutoTable.finalY + 20;
@@ -739,7 +756,7 @@ function computeVals() {
       dateLabel: formatDateLabel(e.date),
       paid: !!e.paid,
       daysUnpaid: e.date ? daysBetween(e.date, todayISO()) : 0,
-      details: detailKeys.map(function (f) { return { icon: f.icon, label: f.label, value: e[f.key] || '—', section: f.section }; }),
+      details: detailKeys.map(function (f) { return { icon: f.icon, label: f.label, value: e[f.key] || '—', section: f.section, red: !!f.red && !!e[f.key] }; }),
     };
   });
 
@@ -786,11 +803,10 @@ function computeVals() {
           customerName: e.customerName || '—',
           bookingNumber: e.bookingNumber || '—',
           chassisNumber: e.chassisNumber || '—',
-          chassisPickupLocation: e.chassisPickupLocation || '—',
-          chassisDropLocation: e.chassisDropLocation || '—',
           containerNumber: e.containerNumber || '—',
           pickupLocation: e.pickupLocation || '—',
           containerDropLocation: e.containerDropLocation || '—',
+          detentionTime: e.detentionTime || '—',
           paid: !!e.paid,
         };
       }),
@@ -895,7 +911,7 @@ function entryCardHtml(card) {
       '<div style="display:flex;align-items:flex-start;gap:6px;min-width:0">' +
       '<span class="material-symbols-outlined" style="font-size:14px;color:' + dsc.base + ';margin-top:1px;flex-shrink:0">' + esc(d.icon) + '</span>' +
       '<div style="min-width:0"><div style="font-size:9.5px;color:oklch(0.6 0.01 95)">' + esc(d.label) + '</div>' +
-      '<div style="font-size:12px;color:oklch(0.3 0.01 95);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(d.value) + '</div></div></div>';
+      '<div style="font-size:12px;color:' + (d.red ? dsc.base : 'oklch(0.3 0.01 95)') + ';font-weight:' + (d.red ? '700' : '400') + ';white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(d.value) + '</div></div></div>';
   });
   out += '</div></div>';
   return out;
@@ -964,8 +980,8 @@ function renderEntryTab(v) {
       '<div style="display:flex;align-items:center;gap:10px;background:#fff;border:1px solid oklch(0.9 0.005 95);border-left:3px solid ' + sc.base + ';border-radius:12px;padding:11px 13px 11px 11px;margin-bottom:8px">' +
       '<span class="material-symbols-outlined" style="font-size:16px;color:' + sc.base + ';flex-shrink:0;background:' + sc.tint + ';width:28px;height:28px;border-radius:8px;display:flex;align-items:center;justify-content:center">' + esc(field.icon) + '</span>' +
       '<div style="flex:1;min-width:0">' +
-      '<div style="font-size:10.5px;color:oklch(0.55 0.01 95);margin-bottom:2px">' + esc(field.label) + '</div>' +
-      '<input type="' + esc(field.type) + '" data-field="' + esc(field.key) + '" value="' + esc(field.value) + '" placeholder="' + esc(field.placeholder || '') + '" style="border:none;outline:none;width:100%;font-size:14.5px;color:oklch(0.22 0.01 95);font-family:inherit;background:transparent;padding:0;box-sizing:border-box">' +
+      '<div style="font-size:10.5px;color:' + (field.red ? sc.base : 'oklch(0.55 0.01 95)') + ';margin-bottom:2px">' + esc(field.label) + '</div>' +
+      '<input type="' + esc(field.type) + '" data-field="' + esc(field.key) + '" value="' + esc(field.value) + '" placeholder="' + esc(field.placeholder || '') + '" style="border:none;outline:none;width:100%;font-size:14.5px;color:' + (field.red ? sc.base : 'oklch(0.22 0.01 95)') + ';font-weight:700;font-family:inherit;background:transparent;padding:0;box-sizing:border-box">' +
       '</div></div>';
   });
 
@@ -1237,11 +1253,10 @@ function renderPrintReport(v) {
         '<th style="padding:6px 8px;border:1px solid oklch(0.85 0.005 95)">Customer</th>' +
         '<th style="padding:6px 8px;border:1px solid oklch(0.85 0.005 95)">Booking #</th>' +
         '<th style="padding:6px 8px;border:1px solid oklch(0.85 0.005 95)">Chassis #</th>' +
-        '<th style="padding:6px 8px;border:1px solid oklch(0.85 0.005 95)">Chassis Pickup</th>' +
-        '<th style="padding:6px 8px;border:1px solid oklch(0.85 0.005 95)">Chassis Drop</th>' +
         '<th style="padding:6px 8px;border:1px solid oklch(0.85 0.005 95)">Container #</th>' +
         '<th style="padding:6px 8px;border:1px solid oklch(0.85 0.005 95)">Container Pickup</th>' +
         '<th style="padding:6px 8px;border:1px solid oklch(0.85 0.005 95)">Container Drop</th>' +
+        '<th style="padding:6px 8px;border:1px solid oklch(0.85 0.005 95);color:oklch(0.55 0.21 25)">Detention Time</th>' +
         '</tr></thead><tbody>';
       grp.entries.forEach(function (e) {
         html += '<tr>' +
@@ -1249,11 +1264,10 @@ function renderPrintReport(v) {
           '<td style="padding:6px 8px;border:1px solid oklch(0.9 0.005 95)">' + esc(e.customerName) + '</td>' +
           '<td style="padding:6px 8px;border:1px solid oklch(0.9 0.005 95)">' + esc(e.bookingNumber) + '</td>' +
           '<td style="padding:6px 8px;border:1px solid oklch(0.9 0.005 95)">' + esc(e.chassisNumber) + '</td>' +
-          '<td style="padding:6px 8px;border:1px solid oklch(0.9 0.005 95)">' + esc(e.chassisPickupLocation) + '</td>' +
-          '<td style="padding:6px 8px;border:1px solid oklch(0.9 0.005 95)">' + esc(e.chassisDropLocation) + '</td>' +
           '<td style="padding:6px 8px;border:1px solid oklch(0.9 0.005 95)">' + esc(e.containerNumber) + '</td>' +
           '<td style="padding:6px 8px;border:1px solid oklch(0.9 0.005 95)">' + esc(e.pickupLocation) + '</td>' +
           '<td style="padding:6px 8px;border:1px solid oklch(0.9 0.005 95)">' + esc(e.containerDropLocation) + '</td>' +
+          '<td style="padding:6px 8px;border:1px solid oklch(0.9 0.005 95);color:oklch(0.55 0.21 25);font-weight:700">' + esc(e.detentionTime) + '</td>' +
           '</tr>';
       });
       html += '</tbody></table>';
