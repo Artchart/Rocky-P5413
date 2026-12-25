@@ -82,6 +82,9 @@ input { font: inherit; }
 }
 /* Entry form: typed text is bold, the example hints stay light */
 input[data-field]::placeholder { font-weight: 400; color: oklch(0.72 0.01 95); }
+/* Chassis and container numbers always show in capitals, whatever the phone keyboard does */
+input[data-field="chassisNumber"], input[data-field="containerNumber"] { text-transform: uppercase; }
+input[data-field="chassisNumber"]::placeholder, input[data-field="containerNumber"]::placeholder { text-transform: none; }
 </style>
 <script src="vendor/jspdf.umd.min.js"></script>
 <script src="vendor/jspdf.plugin.autotable.min.js"></script>
@@ -388,7 +391,8 @@ function resetForm() {
 }
 
 function saveEntry() {
-  var f = state.form;
+  var f = Object.assign({}, state.form);
+  CAPS_FIELDS.forEach(function (k) { if (typeof f[k] === 'string') f[k] = f[k].toUpperCase(); });
   if (!f.orderNumber) {
     window.alert('Please fill in the order number.');
     return;
@@ -761,7 +765,7 @@ function computeVals() {
       dateLabel: formatDateLabel(e.date),
       paid: !!e.paid,
       daysUnpaid: e.date ? daysBetween(e.date, todayISO()) : 0,
-      details: detailKeys.map(function (f) { return { icon: f.icon, label: f.label, value: e[f.key] || '—', section: f.section, red: !!f.red && !!e[f.key] }; }),
+      details: detailKeys.map(function (f) { return { icon: f.icon, label: f.label, value: (isCapsField(f.key) ? String(e[f.key] || '').toUpperCase() : e[f.key]) || '—', section: f.section, red: !!f.red && !!e[f.key] }; }),
     };
   });
 
